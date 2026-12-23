@@ -1,0 +1,7 @@
+state/
+*.log
+identity.json
+backup-state-*/
+exit-runs/
+*.pid
+tailscale-userspace-test/

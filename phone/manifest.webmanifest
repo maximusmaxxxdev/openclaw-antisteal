@@ -1,0 +1,26 @@
+{
+  "name": "Keycard — Encrypted Approval Cards",
+  "short_name": "Keycard",
+  "description": "Encrypted approval cards. Dummy build: a push carries only a card id link, never card content.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#3a6df0",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

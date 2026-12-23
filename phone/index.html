@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#3a6df0">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Keycard">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Encrypted Approval Cards</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 1rem; font: 16px/1.45 -apple-system, system-ui, sans-serif; max-width: 44rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
+  p.note { font-size: .85rem; opacity: .8; margin: .25rem 0 .75rem; }
+  label { display: block; font-size: .85rem; margin: .75rem 0 .25rem; }
+  input[type=text], input[type=password], textarea {
+    width: 100%; box-sizing: border-box; font: inherit; padding: .5rem;
+    border: 1px solid #8888; border-radius: .4rem; background: transparent; color: inherit;
+  }
+  textarea { min-height: 6rem; font-family: ui-monospace, monospace; font-size: .8rem; }
+  button {
+    font: inherit; padding: .55rem .9rem; margin: .35rem .35rem 0 0;
+    border: 1px solid #8888; border-radius: .5rem; background: #3a6df0; color: #fff;
+  }
+  button.secondary { background: transparent; color: inherit; }
+  button:disabled { opacity: .45; }
+  #msg { min-height: 1.5rem; margin: .75rem 0; font-weight: 600; }
+  #msg.error { color: #c62828; }
+  #msg.ok { color: #1b7a33; }
+  pre#action {
+    white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0;
+    padding: .75rem; border: 2px solid #3a6df0; border-radius: .5rem;
+    background: #3a6df010; font-family: ui-monospace, monospace; font-size: .95rem;
+  }
+  #meta div { font-size: .8rem; opacity: .85; }
+  #meta b { font-weight: 600; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .row > * { flex: 1 1 12rem; }
+  hr { border: 0; border-top: 1px solid #8884; margin: 1.5rem 0; }
+  .danger { background: #b3261e; }
+</style>
+</head>
+<body>
+<h1>OpenClaw AntiSteal Keycard</h1>
+<p class="note">Your passkey unlocks each card on this phone. Nothing secret is stored in the browser, and a notification carries only a link, never card content.</p>
+<div id="msg" role="status" aria-live="polite"></div>
+
+<details id="registerSection">
+  <summary>Registration (once, by you)</summary>
+  <p class="note">You create the passkey yourself. The phone asks for your device passcode; Face ID is not required. The passphrase below is a <b>throwaway test passphrase for the dummy phase</b> — it is never stored and is discarded once the dummy is proved. No real passphrase is created until the dummy gates pass.</p>
+  <label for="regPass">Throwaway test passphrase (dummy phase only)</label>
+  <input id="regPass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <label for="regSitePass">Dummy website password (you choose it; dummy httpbin login only, user dummy)</label>
+  <input id="regSitePass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="note">The dummy website password is encrypted on this phone to the server login key and saved as ciphertext only. It is never stored in this browser and never shown on a card.</p>
+  <button id="btnRegister" type="button">Create my passkey and registration card</button>
+  <label for="regOut" hidden id="regOutLabel">Registration card</label>
+  <textarea id="regOut" hidden readonly></textarea>
+  <button id="btnCopyReg" type="button" class="secondary" hidden>Copy registration card</button>
+</details>
+
+<hr>
+
+<details id="pushSection" hidden>
+  <summary>Notifications</summary>
+  <p class="note">On iPhone, web push works only from the Home Screen app: add this page to the Home Screen first, open it from that icon, then enable notifications here. A new-card push carries only the card id link — tap it and the card loads below, still encrypted until you unlock it.</p>
+  <button id="btnPushEnable" type="button" class="secondary">Enable notifications</button>
+  <p class="note" id="pushStatus"></p>
+</details>
+
+<hr>
+
+<section id="cardSection">
+  <h2>1. Approval card</h2>
+  <p class="note" id="cardNote">Your card loads automatically from the notification.</p>
+  <details id="manualCard" hidden>
+    <summary>Manual fallback: enter card id</summary>
+    <div class="row">
+      <input id="cardId" type="text" placeholder="card id (uuid)" autocomplete="off" spellcheck="false">
+      <button id="btnLoad" type="button" class="secondary">Load card</button>
+    </div>
+  </details>
+  <details hidden>
+    <summary>Advanced: paste card JSON instead</summary>
+    <label for="cardPaste">Paste card JSON</label>
+    <textarea id="cardPaste" spellcheck="false"></textarea>
+    <button id="btnPasteLoad" type="button" class="secondary">Use pasted card</button>
+  </details>
+
+  <h2>2. Unlock and read the exact action</h2>
+  <button id="btnUnlockPasskey" type="button">Unlock with passkey</button>
+  <details>
+    <summary>Recovery only: unlock with passphrase</summary>
+    <label for="recPass">Recovery passphrase (not for daily approvals)</label>
+    <input id="recPass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button id="btnUnlockRecovery" type="button" class="secondary">Unlock with recovery passphrase</button>
+  </details>
+
+  <pre id="action" hidden></pre>
+  <div id="meta"></div>
+
+  <h2>3. Decide</h2>
+  <p class="note">The passkey signs the decision after your passcode confirms it. Approve and Refuse stay disabled until a card decrypts cleanly.</p>
+  <button id="btnApprove" type="button" disabled>Approve</button>
+  <button id="btnRefuse" type="button" class="danger" disabled>Refuse</button>
+  <details>
+    <summary>Advanced: signed reply</summary>
+    <label for="replyOut" hidden id="replyOutLabel">Signed reply — sent to the agent automatically</label>
+    <textarea id="replyOut" hidden readonly></textarea>
+    <button id="btnCopyReply" type="button" class="secondary" hidden>Copy signed reply</button>
+  </details>
+</section>
+
+<script>
+"use strict";
+(function () {
+  // ---- constants (must match src/unwrap.mjs and src/envelope.mjs) ----
+  var PBKDF2_ITERATIONS = 210000;
+  var INFO_PRF = "eac-approval-wrap-prf-v1";
+  var INFO_PASS = "eac-approval-wrap-passphrase-v1";
+
+  // ---- in-memory only; nothing here is persisted anywhere ----
+  var S = { registry: null, card: null, actionText: null, envelopeSha256: null, unwrapPath: null };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function fatal(text) {
+    var m = $("msg");
+    m.textContent = text;
+    m.className = "error";
+    var buttons = document.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i += 1) buttons[i].disabled = true;
+  }
+
+  // ---- encoding helpers ----
+  function utf8(str) { return new TextEncoder().encode(str); }
+  function utf8Decode(bytes) { return new TextDecoder().decode(bytes); }
+
+  function canonicalJSON(value) {
+    if (value === null) return "null";
+    var t = typeof value;
+    if (t === "string" || t === "boolean") return JSON.stringify(value);
+    if (t === "number") return JSON.stringify(value);
+    if (t === "undefined") throw new TypeError("undefined value");
+    if (t !== "object") throw new TypeError("unsupported type");
+    if (Array.isArray(value)) {
+      return "[" + value.map(canonicalJSON).join(",") + "]";
+    }
+    var keys = Object.keys(value).sort();
+    var parts = [];
+    for (var i = 0; i < keys.length; i += 1) {
+      parts.push(JSON.stringify(keys[i]) + ":" + canonicalJSON(value[keys[i]]));
+    }
+    return "{" + parts.join(",") + "}";
+  }
+
+  function canonicalBytes(value) { return utf8(canonicalJSON(value)); }
+
+  function b64u(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function fromB64u(str) {
+    if (typeof str !== "string" || !/^[A-Za-z0-9_-]*$/.test(str)) throw new TypeError("bad base64url");
+    var s = str.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4 !== 0) s += "=";
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function randomBytes(n) {
+    var out = new Uint8Array(n);
+    crypto.getRandomValues(out);
+    return out;
+  }
+
+  function sha256(bytes) {
+    return crypto.subtle.digest("SHA-256", bytes).then(function (buf) { return new Uint8Array(buf); });
+  }
+
+  function sha256B64u(bytes) {
+    return sha256(bytes).then(function (d) { return b64u(d); });
+  }
+
+  // ---- key derivation / wrapping (mirrors src/unwrap.mjs exactly) ----
+  function derivePrfKey(prfOutput, salt) {
+    return crypto.subtle.importKey("raw", prfOutput, "HKDF", false, ["deriveKey"]).then(function (base) {
+      return crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt: salt, info: utf8(INFO_PRF) },
+        base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    });
+  }
+
+  function derivePassKey(passphrase, salt) {
+    return crypto.subtle.importKey("raw", utf8(passphrase), "PBKDF2", false, ["deriveBits"]).then(function (base) {
+      return crypto.subtle.deriveBits(
+        { name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: PBKDF2_ITERATIONS },
+        base, 256);
+    }).then(function (ikm) {
+      return crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveKey"]);
+    }).then(function (hk) {
+      return crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt: salt, info: utf8(INFO_PASS) },
+        hk, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    });
+  }
+
+  function blobAad(blob) {
+    return canonicalBytes({
+      v: 1, kind: blob.kind, kdf: blob.kdf, salt: blob.salt,
+      iterations: blob.iterations === undefined ? null : blob.iterations,
+      info: blob.info
+    });
+  }
+
+  function wrapJwk(privateJwk, wrapKey, meta) {
+    var iv = randomBytes(12);
+    return crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: iv, additionalData: blobAad(meta), tagLength: 128 },
+      wrapKey, canonicalBytes(privateJwk)
+    ).then(function (ct) {
+      return {
+        v: 1, kind: meta.kind, kdf: meta.kdf, salt: meta.salt,
+        iterations: meta.iterations === undefined ? null : meta.iterations,
+        info: meta.info, iv: b64u(iv), ct: b64u(new Uint8Array(ct))
+      };
+    });
+  }
+
+  function unwrapJwk(blob, wrapKey, expectedKind) {
+    if (!blob || blob.v !== 1 || blob.kind !== expectedKind) throw new Error("blob shape");
+    return crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromB64u(blob.iv), additionalData: blobAad(blob), tagLength: 128 },
+      wrapKey, fromB64u(blob.ct)
+    ).then(function (pt) {
+      var jwk = JSON.parse(utf8Decode(new Uint8Array(pt)));
+      if (!jwk || jwk.kty !== "RSA" || typeof jwk.d !== "string") throw new Error("not a private key");
+      return jwk;
+    });
+  }
+
+  function importApprovalKey(jwk) {
+    return crypto.subtle.importKey("jwk", jwk, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
+  }
+
+  // ---- dummy website password (gate G11; mirrors src/website-login.mjs) ----
+  // The password is encrypted here, on the phone, to the server website-login
+  // public key fetched same-origin. Only the ciphertext blob joins the
+  // registration card; the password itself is never stored or displayed.
+  function encryptDummyWebsitePassword(sitePass, loginInfo) {
+    var header = {
+      v: 1, kind: "dummy-httpbin-basic-auth", alg: "RSA-OAEP-256+A256GCM",
+      site: loginInfo.site, username: loginInfo.username,
+      recipient_fingerprint: loginInfo.fingerprint
+    };
+    var plaintext = { v: 1, site: loginInfo.site, username: loginInfo.username, password: sitePass };
+    var iv = randomBytes(12);
+    return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]).then(function (contentKey) {
+      return crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: iv, additionalData: canonicalBytes(header), tagLength: 128 },
+        contentKey, canonicalBytes(plaintext)
+      ).then(function (ct) {
+        return crypto.subtle.importKey("jwk", loginInfo.public_jwk, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]).then(function (pub) {
+          return crypto.subtle.exportKey("raw", contentKey).then(function (raw) {
+            return crypto.subtle.encrypt({ name: "RSA-OAEP" }, pub, raw);
+          }).then(function (wrapped) {
+            return {
+              v: 1, kind: header.kind, alg: header.alg, site: header.site,
+              username: header.username, recipient_fingerprint: header.recipient_fingerprint,
+              header: header, wrapped_key: b64u(new Uint8Array(wrapped)),
+              iv: b64u(iv), ciphertext: b64u(new Uint8Array(ct))
+            };
+          });
+        });
+      });
+    });
+  }
+
+  // ---- UI helpers ----
+  function showMsg(text, kind) {
+    var m = $("msg");
+    m.textContent = text;
+    m.className = kind || "";
+  }
+
+  function clearMsg() { showMsg("", ""); }
+
+  function disableDecision() {
+    $("btnApprove").disabled = true;
+    $("btnRefuse").disabled = true;
+  }
+
+  function resetCardView() {
+    S.actionText = null;
+    S.envelopeSha256 = null;
+    S.unwrapPath = null;
+    $("action").hidden = true;
+    $("action").textContent = "";
+    $("meta").textContent = "";
+    disableDecision();
+  }
+
+  function failCard() {
+    resetCardView();
+    showMsg("This card could not be decrypted.", "error");
+  }
+
+  function metaRow(label, value) {
+    var row = document.createElement("div");
+    var b = document.createElement("b");
+    b.textContent = label + ": ";
+    var span = document.createElement("span");
+    span.textContent = value;
+    row.appendChild(b);
+    row.appendChild(span);
+    $("meta").appendChild(row);
+  }
+
+  function showCard(card, privateKey, unwrapPath) {
+    var envelope = card.envelope;
+    var headerBytes = canonicalBytes(envelope.header);
+    return crypto.subtle.decrypt({ name: "RSA-OAEP" }, privateKey, fromB64u(envelope.wrapped_key)).then(function (raw) {
+      return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
+    }).then(function (contentKey) {
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromB64u(envelope.iv), additionalData: headerBytes, tagLength: 128 },
+        contentKey, fromB64u(envelope.ciphertext));
+    }).then(function (pt) {
+      var obj = JSON.parse(utf8Decode(new Uint8Array(pt)));
+      if (!obj || obj.v !== 1) throw new Error("plaintext version");
+      if (obj.card_id !== envelope.header.card_id) throw new Error("card id mismatch");
+      if (obj.expires_at !== envelope.header.expires_at) throw new Error("expiry mismatch");
+      if (typeof obj.exact_action !== "string") throw new Error("action missing");
+      return sha256B64u(canonicalBytes(envelope)).then(function (hash) {
+        S.actionText = obj.exact_action;
+        S.envelopeSha256 = hash;
+        S.unwrapPath = unwrapPath;
+        var pre = $("action");
+        pre.textContent = obj.exact_action; // textContent only: inert, verbatim, untruncated
+        pre.hidden = false;
+        $("meta").textContent = "";
+        metaRow("Card id", card.card_id);
+        metaRow("Expires", envelope.header.expires_at);
+        metaRow("Nonce", card.nonce);
+        metaRow("Envelope SHA-256", hash);
+        metaRow("Unwrapped via", unwrapPath === "passkey-prf" ? "passkey PRF (primary)" : "recovery passphrase (recovery only)");
+        metaRow("Length", obj.exact_action.length + " characters (displayed in full, never truncated)");
+        $("btnUnlockPasskey").textContent = "Unlocked with passkey"; $("btnUnlockPasskey").disabled = true; $("btnApprove").disabled = false;
+        $("btnRefuse").disabled = false;
+        showMsg("Card decrypted. Read the exact action above before deciding.", "ok");
+      });
+    }).catch(function () {
+      failCard();
+    });
+  }
+
+  // ---- registry ----
+  function getRegistry(force) {
+    if (S.registry && !force) return Promise.resolve(S.registry);
+    return fetch("/registry", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("registry unavailable");
+      return r.json();
+    }).then(function (reg) {
+      S.registry = reg;
+      return reg;
+    });
+  }
+
+  // ---- registration (Mike-operated) ----
+  function doRegister() {
+    clearMsg();
+    var pass = $("regPass").value;
+    if (typeof pass !== "string" || pass.length < 8) {
+      showMsg("Enter a throwaway test passphrase of at least 8 characters (dummy phase only).", "error");
+      return;
+    }
+    var sitePass = $("regSitePass").value;
+    if (typeof sitePass !== "string" || sitePass.length < 8 || sitePass.length > 128 || /[\s\/\x00-\x1f\x7f]/.test(sitePass)) {
+      showMsg("Enter a dummy website password of 8 to 128 characters, with no spaces and no slash (dummy login only).", "error");
+      return;
+    }
+    var loginInfoPromise = fetch("/website-login/public-key", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("website login key unavailable");
+      return r.json();
+    }).then(function (info) {
+      if (!info || !info.public_jwk || !info.fingerprint || !info.site || !info.username) throw new Error("website login key unavailable");
+      return info;
+    });
+    var host = location.hostname;
+    if (!host || /^[0-9.]+$/.test(host) || host.indexOf(":") !== -1) {
+      showMsg("Use a hostname (localhost or your HTTPS tunnel domain), not an IP address — WebAuthn needs a valid RP ID.", "error");
+      return;
+    }
+    var prfSalt = randomBytes(32);
+    var passSalt = randomBytes(16);
+    var options = {
+      publicKey: {
+        challenge: randomBytes(32),
+        rp: { id: host, name: "Encrypted Approval Cards" },
+        user: { id: randomBytes(16), name: "admin", displayName: "Admin" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+        timeout: 120000,
+        attestation: "none",
+        extensions: { prf: { eval: { first: prfSalt } } }
+      }
+    };
+    showMsg("Waiting for your passkey (device passcode confirms you)…");
+    navigator.credentials.create(options).then(function (cred) {
+      if (!cred) throw new Error("no credential");
+      var ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
+      var first = null;
+      try {
+        if (ext && ext.prf && ext.prf.results && ext.prf.results.first) {
+          first = new Uint8Array(ext.prf.results.first);
+        }
+      } catch (e) { first = null; }
+      return crypto.subtle.generateKey(
+        { name: "RSA-OAEP", modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+        true, ["encrypt", "decrypt"]
+      ).then(function (kp) {
+        return Promise.all([
+          crypto.subtle.exportKey("jwk", kp.publicKey),
+          crypto.subtle.exportKey("jwk", kp.privateKey)
+        ]).then(function (jwkPair) {
+          var publicJwk = jwkPair[0];
+          var privateJwk = jwkPair[1];
+          var prfBlobPromise = first
+            ? derivePrfKey(first, prfSalt).then(function (k) {
+                return wrapJwk(privateJwk, k, {
+                  kind: "prf", kdf: "HKDF-SHA-256", salt: b64u(prfSalt), info: INFO_PRF
+                });
+              })
+            : Promise.resolve(null);
+          return prfBlobPromise.then(function (prfBlob) {
+            return derivePassKey(pass, passSalt).then(function (k) {
+              return wrapJwk(privateJwk, k, {
+                kind: "passphrase", kdf: "PBKDF2-SHA-256+HKDF-SHA-256",
+                salt: b64u(passSalt), iterations: PBKDF2_ITERATIONS, info: INFO_PASS
+              });
+            }).then(function (passBlob) {
+              return loginInfoPromise.then(function (loginInfo) {
+                return encryptDummyWebsitePassword(sitePass, loginInfo);
+              }).then(function (websiteLoginBlob) {
+                $("regSitePass").value = "";
+                sitePass = null;
+              return sha256B64u(canonicalBytes({ kty: "RSA", n: publicJwk.n, e: publicJwk.e })).then(function (fingerprint) {
+                var spki = null;
+                try {
+                  if (cred.response && typeof cred.response.getPublicKey === "function") {
+                    var spkiBuf = cred.response.getPublicKey();
+                    if (spkiBuf) spki = new Uint8Array(spkiBuf);
+                  }
+                } catch (e) { spki = null; }
+                var passkey = {
+                  credential_id: b64u(new Uint8Array(cred.rawId)),
+                  rp_id: host,
+                  user_verification: "required",
+                  alg: "ES256"
+                };
+                if (spki) passkey.public_key_spki = b64u(spki);
+                else passkey.attestation_object = b64u(new Uint8Array(cred.response.attestationObject));
+                var card = {
+                  v: 1,
+                  created_at: new Date().toISOString(),
+                  fingerprint: fingerprint,
+                  approval_public_jwk: { kty: "RSA", n: publicJwk.n, e: publicJwk.e, alg: "RSA-OAEP-256" },
+                  passkey: passkey,
+                  wrapped: { prf: prfBlob, passphrase: passBlob },
+                  prf_status: prfBlob ? "ok" : "unavailable",
+                  prf_salt: prfBlob ? b64u(prfSalt) : null,
+                  passphrase_salt: b64u(passSalt),
+                  passphrase_iterations: PBKDF2_ITERATIONS,
+                  website_login: websiteLoginBlob
+                };
+                $("regPass").value = "";
+                $("regOut").value = JSON.stringify(card, null, 2);
+                fetch("/registration-card", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(card) }).then(function (r) { if (r.ok) showMsg("Registration card sent to the agent."); });
+                $("regOut").hidden = false;
+                $("regOutLabel").hidden = false; $("btnCopyReg").hidden = false;
+                if (prfBlob) {
+                  showMsg("Passkey created. PRF is available on this browser. Copy the registration card below to the agent.", "ok");
+                } else {
+                  showMsg("Passkey created, but this browser returned no PRF result. Recovery passphrase only for now — report this; it is not the daily path.", "error");
+                }
+              });
+              });
+            });
+          });
+        });
+      });
+    }).catch(function (e) {
+      $("regSitePass").value = "";
+      sitePass = null;
+      showMsg("Passkey creation failed (" + (e && e.name ? e.name : "error") + "). Nothing was created.", "error");
+    });
+  }
+
+  // ---- card loading ----
+  function loadCardById() {
+    clearMsg();
+    resetCardView();
+    var id = $("cardId").value.trim();
+    if (!id) { showMsg("Enter a card id.", "error"); return; }
+    fetch("/cards/" + encodeURIComponent(id), { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("not found");
+      return r.json();
+    }).then(function (card) {
+      if (!card || !card.card_id || !card.envelope) throw new Error("bad card");
+      S.card = card;
+      $("cardId").value = card.card_id;
+      showMsg("Card loaded. Unlock with your passkey (primary), or the recovery passphrase if PRF is unavailable.");
+    }).catch(function () {
+      showMsg("Card not found or expired.", "error");
+    });
+  }
+
+  function loadPasted() {
+    clearMsg();
+    resetCardView();
+    try {
+      var card = JSON.parse($("cardPaste").value);
+      if (!card || !card.card_id || !card.envelope || !card.challenge) throw new Error("bad card");
+      S.card = card;
+      $("cardId").value = card.card_id;
+      showMsg("Pasted card loaded. Unlock with your passkey (primary).");
+    } catch (e) {
+      showMsg("Pasted text is not a valid card.", "error");
+    }
+  }
+
+  // ---- unlock paths ----
+  function unlockWithPasskey() {
+    clearMsg();
+    disableDecision();
+    if (!S.card) { showMsg("Load a card first.", "error"); return; }
+    getRegistry(true).then(function (reg) {
+      if (!reg.wrapped || !reg.wrapped.prf) {
+        failCard();
+        showMsg("Passkey PRF unwrapping is not available for this registration. Use the recovery passphrase (recovery only).", "error");
+        return null;
+      }
+      var salt = fromB64u(reg.prf_salt);
+      return navigator.credentials.get({
+        publicKey: {
+          challenge: randomBytes(32),
+          rpId: reg.passkey.rp_id,
+          allowCredentials: [{ type: "public-key", id: fromB64u(reg.passkey.credential_id) }],
+          userVerification: "required",
+          timeout: 120000,
+          extensions: { prf: { eval: { first: salt } } }
+        }
+      }).then(function (cred) {
+        var ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
+        var first = ext && ext.prf && ext.prf.results && ext.prf.results.first;
+        if (!first) {
+          failCard();
+          showMsg("The passkey did not return a PRF result. Use the recovery passphrase (recovery only).", "error");
+          return null;
+        }
+        return derivePrfKey(new Uint8Array(first), salt).then(function (wrapKey) {
+          return unwrapJwk(reg.wrapped.prf, wrapKey, "prf");
+        }).then(importApprovalKey).then(function (key) {
+          return showCard(S.card, key, "passkey-prf");
+        });
+      });
+    }).catch(function () {
+      failCard();
+    });
+  }
+
+  function unlockWithRecovery() {
+    clearMsg();
+    disableDecision();
+    if (!S.card) { showMsg("Load a card first.", "error"); return; }
+    var pass = $("recPass").value;
+    if (!pass) { showMsg("Enter the recovery passphrase.", "error"); return; }
+    getRegistry(true).then(function (reg) {
+      var salt = fromB64u(reg.passphrase_salt);
+      return derivePassKey(pass, salt).then(function (wrapKey) {
+        return unwrapJwk(reg.wrapped.passphrase, wrapKey, "passphrase");
+      }).then(importApprovalKey).then(function (key) {
+        $("recPass").value = "";
+        return showCard(S.card, key, "recovery-passphrase");
+      });
+    }).catch(function () {
+      failCard();
+      showMsg("The recovery passphrase did not unlock this card. Nothing was shown.", "error");
+    });
+  }
+
+  // ---- decision ----
+  function decide(decision) {
+    if (!S.card || !S.actionText) { showMsg("Nothing to sign: no decrypted card.", "error"); return; }
+    clearMsg();
+    getRegistry(false).then(function (reg) {
+      var binding = {
+        v: 1,
+        card_id: S.card.card_id,
+        envelope_sha256: S.envelopeSha256,
+        decision: decision,
+        expires_at: S.card.expires_at,
+        nonce: S.card.nonce,
+        challenge: S.card.challenge
+      };
+      return sha256(canonicalBytes(binding)).then(function (challengeBytes) {
+        return navigator.credentials.get({
+          publicKey: {
+            challenge: challengeBytes,
+            rpId: reg.passkey.rp_id,
+            allowCredentials: [{ type: "public-key", id: fromB64u(reg.passkey.credential_id) }],
+            userVerification: "required",
+            timeout: 120000
+          }
+        });
+      }).then(function (cred) {
+        var reply = {
+          v: 1,
+          binding: binding,
+          credential_id: b64u(new Uint8Array(cred.rawId)),
+          client_data_json: b64u(new Uint8Array(cred.response.clientDataJSON)),
+          authenticator_data: b64u(new Uint8Array(cred.response.authenticatorData)),
+          signature: b64u(new Uint8Array(cred.response.signature)),
+          unwrap_path: S.unwrapPath
+        };
+        $("replyOut").value = JSON.stringify(reply, null, 2);
+        $("replyOut").hidden = false; $("btnCopyReply").hidden = false;
+        $("replyOutLabel").hidden = false;
+        disableDecision();
+        return fetch("/replies", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ card_id: S.card.card_id, reply: reply })
+        }).then(function (r) {
+          if (r.ok) {
+            showMsg(decision === "approve" ? "Approved and signed. Reply submitted." : "Refused and signed. Reply submitted.", "ok");
+          } else {
+            showMsg("Reply signed but could not be submitted. Copy it from the box below.", "error");
+          }
+        });
+      });
+    }).catch(function () {
+      showMsg("The passkey did not sign the decision. Nothing was submitted.", "error");
+    });
+  }
+
+  // ---- notifications (dummy; home-screen app on iOS) ----
+  function setPushStatus(text) { $("pushStatus").textContent = text; }
+
+  function enablePush() {
+    clearMsg();
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushStatus("Web push is not available in this browser. On iPhone, add this page to the Home Screen and open it from there first, then try again.");
+      showMsg("Web push is not available here. On iPhone it needs the Home Screen app version of this page.", "error");
+      return;
+    }
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(function (registration) {
+      return Promise.resolve().then(function () { return Notification.requestPermission(); }).then(function (permission) {
+        if (permission !== "granted") {
+          setPushStatus("Notifications were not allowed. No subscription was created.");
+          showMsg("Notifications were not allowed.", "error");
+          return null;
+        }
+        return fetch("/push/public-key", { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("push key unavailable");
+          return r.json();
+        }).then(function (info) {
+          return registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: fromB64u(info.publicKey)
+          });
+        }).then(function (subscription) {
+          return fetch("/push/subscriptions", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(subscription.toJSON())
+          }).then(function (r) {
+            if (!r.ok) throw new Error("subscription not stored");
+            setPushStatus("Notifications enabled on this device. A new card will push only its card id link.");
+            showMsg("Notifications enabled.", "ok");
+          });
+        });
+      });
+    }).catch(function () {
+      setPushStatus("Notifications could not be enabled on this device. On iPhone, open this page from its Home Screen icon and try again.");
+      showMsg("Notifications could not be enabled here.", "error");
+    });
+  }
+
+  // ---- wiring ----
+  $("btnRegister").addEventListener("click", doRegister);
+  $("btnLoad").addEventListener("click", loadCardById);
+  $("cardId").addEventListener("input", function () {
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test($("cardId").value.trim())) loadCardById();
+  });
+  $("btnPasteLoad").addEventListener("click", loadPasted);
+  $("btnUnlockPasskey").addEventListener("click", unlockWithPasskey);
+  $("btnUnlockRecovery").addEventListener("click", unlockWithRecovery);
+  $("btnApprove").addEventListener("click", function () { decide("approve"); });
+  $("btnRefuse").addEventListener("click", function () { decide("refuse"); });
+  $("btnPushEnable").addEventListener("click", enablePush);
+
+  // Register the service worker early (best effort; enabling push
+  // above registers again). Failure here never blocks card use.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+  }
+
+  // Deep link from a push tap: ?card_id=<uuid> loads that card.
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener("message", function (event) {
+      var id = event.data && event.data.card_id;
+      if (event.data && event.data.type === "keycard-card" && id) {
+        $("cardId").value = id;
+        loadCardById();
+      }
+    });
+  }
+  var mode = new URLSearchParams(window.location.search).get("mode");
+  if (mode === "register") {
+    document.getElementById("registerSection").open = true;
+    document.getElementById("cardSection").hidden = true;
+    document.getElementById("pushSection").hidden = true;
+  } else {
+    document.getElementById("registerSection").hidden = true;
+  }
+  var queryCardId = new URLSearchParams(window.location.search).get("card_id");
+  if (queryCardId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(queryCardId)) {
+    $("cardId").value = queryCardId;
+    loadCardById();
+  }
+
+  // ---- hosting guard: direct top-level secure context only ----
+  if (!window.isSecureContext) {
+    fatal("This page must be served over HTTPS (or localhost) as a top-level page.");
+  } else if (window.top !== window.self) {
+    fatal("Open this page directly, not inside a viewer or frame.");
+  }
+})();
+</script>
+<script>
+document.addEventListener("click", function (e) {
+  var map = { btnCopyReg: "regOut", btnCopyReply: "replyOut" };
+  var target = map[e.target.id];
+  if (!target) return;
+  var box = document.getElementById(target);
+  box.select();
+  if (navigator.clipboard) navigator.clipboard.writeText(box.value);
+  else document.execCommand("copy");
+  e.target.textContent = "Copied";
+});
+</script>
+</body>
+</html>

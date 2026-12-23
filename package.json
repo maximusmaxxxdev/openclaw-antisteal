@@ -1,0 +1,18 @@
+{
+  "name": "encrypted-approval-cards",
+  "version": "0.1.0-dummy",
+  "private": true,
+  "type": "module",
+  "description": "Two cards, one key: encrypted human-in-the-loop approval cards (dummy build).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "server": "node server/server.mjs",
+    "browser-e2e": "node tests/browser-e2e.mjs",
+    "gated-dummy": "node agent/gated-dummy-tool.mjs",
+    "gated-httpbin-login": "node agent/gated-httpbin-login.mjs"
+  },
+  "dependencies": {}
+}
